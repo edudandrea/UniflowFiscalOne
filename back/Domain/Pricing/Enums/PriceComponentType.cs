@@ -13,5 +13,6 @@ public enum PriceComponentType
     Commission,
     FinancialFee,
     MarketplaceFee,
-    OtherExpense
+    OtherExpense,
+    LegacyTax
 }

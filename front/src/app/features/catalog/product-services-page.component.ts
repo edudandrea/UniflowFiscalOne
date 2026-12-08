@@ -1,5 +1,5 @@
-import { Component, EventEmitter, OnInit, Output } from '@angular/core';
-import { timeout } from 'rxjs';
+import { ChangeDetectorRef, Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import Swal from 'sweetalert2';
 import { CostTabComponent } from './components/cost-tab/cost-tab.component';
 import { FiscalTabComponent } from './components/fiscal-tab/fiscal-tab.component';
@@ -14,17 +14,17 @@ import { ProductServicesApiService } from './services/product-services-api.servi
 
 @Component({
   selector: 'app-product-services-page',
-  imports: [GeneralTabComponent, FiscalTabComponent, CostTabComponent, SettingsTabComponent],
+  imports: [FormsModule, GeneralTabComponent, FiscalTabComponent, CostTabComponent, SettingsTabComponent],
   template: `
     <section class="catalog-header">
       <div>
         <div class="breadcrumb">Produtos e Servicos / Produtos</div>
-        <h1>Produtos</h1>
+        <h1>{{ kind === 'Service' ? 'Serviços' : kind === 'All' ? 'Produtos e serviços' : 'Produtos' }}</h1>
         <p>Gerencie seu cadastro mestre sem misturar regras de formacao de preco.</p>
       </div>
       <div class="header-actions">
         <button type="button" class="primary-button compact" (click)="openNewProductModal()">
-          Novo Produto
+          {{ kind === 'Service' ? 'Novo serviço' : 'Novo produto' }}
         </button>
       </div>
     </section>
@@ -34,7 +34,7 @@ import { ProductServicesApiService } from './services/product-services-api.servi
         <h2>Produtos cadastrados</h2>
         <label class="table-search">
           <span>Buscar</span>
-          <input type="search" placeholder="Buscar por codigo, descricao, NCM..." />
+          <input type="search" [(ngModel)]="search" placeholder="Buscar por código, descrição, NCM..." />
         </label>
       </div>
 
@@ -51,9 +51,9 @@ import { ProductServicesApiService } from './services/product-services-api.servi
             <span>Custo</span>
             <span>Status</span>
           </div>
-          @for (product of products; track product.id) {
+          @for (product of visibleProducts; track product.id) {
             <div class="products-row">
-              <strong>{{ product.internalCode }}</strong>
+              <button type="button" class="ghost-button" (click)="editProduct(product.id)" [title]="'Editar ' + product.description">{{ product.internalCode }}</button>
               <span>{{ product.description }}</span>
               <span>{{ product.itemType }}</span>
               <span>{{ product.category }}</span>
@@ -76,7 +76,15 @@ import { ProductServicesApiService } from './services/product-services-api.servi
         <strong>Cadastro mestre separado da precificacao</strong>
         <p>Produtos e Servicos define o item; Formacao de Preco calcula por quanto vender em cada cenario.</p>
       </div>
-      <button type="button" class="outline-button" (click)="openPricing.emit()">Ir para formacao de preco</button>
+      <label>Item para precificar
+        <select [(ngModel)]="selectedProduct">
+          <option value="">Selecione um item</option>
+          @for (product of visibleProducts; track product.id) {
+            <option [value]="product.id">{{ product.description }}</option>
+          }
+        </select>
+      </label>
+      <button type="button" class="outline-button" [disabled]="!selectedProduct" (click)="openPricing.emit(selectedProduct)">Ir para formação de preço</button>
     </section>
 
     @if (isModalOpen) {
@@ -85,7 +93,7 @@ import { ProductServicesApiService } from './services/product-services-api.servi
           <header class="modal-hero">
             <div class="modal-icon">PS</div>
             <div>
-              <h2>Novo Produto</h2>
+              <h2>{{ draft?.general?.id ? 'Editar item' : 'Novo item' }}</h2>
               <p>Cadastre um novo produto no sistema</p>
             </div>
             <div class="modal-tagline">
@@ -158,7 +166,17 @@ import { ProductServicesApiService } from './services/product-services-api.servi
   `,
 })
 export class ProductServicesPageComponent implements OnInit {
-  @Output() openPricing = new EventEmitter<void>();
+  @Input() kind: 'Product' | 'Service' | 'All' = 'Product';
+  @Output() openPricing = new EventEmitter<string>();
+  protected search = '';
+  protected selectedProduct = '';
+
+  protected get visibleProducts() {
+    const query = this.search.trim().toLowerCase();
+    return this.products.filter(product =>
+      (this.kind === 'All' || (this.kind === 'Product' ? product.itemType === 'Produto' : product.itemType === 'Serviço')) &&
+      (product.internalCode + ' ' + product.description + ' ' + product.ncm + ' ' + product.category).toLowerCase().includes(query));
+  }
 
   protected products: ProductServiceListItem[] = [];
   protected draft: ProductServiceDraft | null = null;
@@ -173,7 +191,7 @@ export class ProductServicesPageComponent implements OnInit {
     { id: 'settings', label: 'Configuracoes' },
   ];
 
-  constructor(private readonly api: ProductServicesApiService) {}
+  constructor(private readonly api: ProductServicesApiService, private readonly cdr: ChangeDetectorRef) {}
 
   ngOnInit(): void {
     this.loadProducts();
@@ -185,9 +203,11 @@ export class ProductServicesPageComponent implements OnInit {
       next: (products) => {
         this.products = products;
         this.loadingProducts = false;
+        this.cdr.markForCheck();
       },
       error: () => {
         this.loadingProducts = false;
+        this.cdr.markForCheck();
         Swal.fire({
           title: 'API indisponivel',
           text: 'Nao foi possivel carregar a lista de produtos.',
@@ -202,21 +222,19 @@ export class ProductServicesPageComponent implements OnInit {
     this.isModalOpen = true;
     this.activeTab = 'general';
     this.draft = this.createEmptyDraft();
-    this.loadingDraft = true;
-    this.api.getDraft().pipe(timeout(3000)).subscribe({
-      next: (draft) => {
+    this.draft.general.itemType = this.kind === 'Service' ? 'Service' : 'Product';
+  }
+
+  protected editProduct(id: string): void {
+    this.api.getProduct(id).subscribe({
+      next: draft => {
+        this.isModalOpen = true;
+        this.activeTab = 'general';
         this.draft = draft;
-        this.loadingDraft = false;
+        this.selectedProduct = id;
+        this.cdr.markForCheck();
       },
-      error: () => {
-        this.loadingDraft = false;
-        Swal.fire({
-          title: 'Cadastro liberado',
-          text: 'Nao foi possivel carregar os dados sugeridos agora, mas o formulario esta pronto para preenchimento.',
-          icon: 'warning',
-          confirmButtonColor: '#00a98f',
-        });
-      },
+      error: () => void Swal.fire('Falha ao carregar o item', 'Tente abrir o cadastro novamente.', 'error'),
     });
   }
 
@@ -269,11 +287,17 @@ export class ProductServicesPageComponent implements OnInit {
   }
 
   protected analyzeFiscal(): void {
-    Swal.fire({
-      title: 'Analise TaxCore',
-      text: 'A classificacao fiscal foi validada a partir das caracteristicas do item. Aliquotas continuam no TaxCore e nao no cadastro mestre.',
-      icon: 'success',
-      confirmButtonColor: '#00a98f',
+    if (!this.draft) return;
+    const fiscal = this.draft.fiscal;
+    const ncm = fiscal.ncm.replace(/\D/g, '');
+    const ncmValid = ncm.length === 8 || (this.draft.general.itemType === 'Service' && !ncm);
+    const classificationValid = !fiscal.taxClassification || /^\d{6}$/.test(fiscal.taxClassification);
+    const valid = ncmValid && classificationValid;
+    fiscal.taxCoreStatus = valid ? 'Formato conferido' : 'Dados fiscais pendentes';
+    void Swal.fire({
+      title: 'Conferência dos códigos fiscais',
+      text: valid ? 'Confira a vigência e o enquadramento nas tabelas oficiais.' : 'Revise os 8 dígitos do NCM e os 6 dígitos do cClassTrib.',
+      icon: valid ? 'info' : 'warning',
     });
   }
 
@@ -300,7 +324,7 @@ export class ProductServicesPageComponent implements OnInit {
         origin: '0 - Nacional',
         cest: '',
         anpCode: '',
-        taxClassification: 'Aguardando preenchimento dos dados fiscais',
+        taxClassification: '',
         taxCoreStatus: 'Aguardando classificacao fiscal',
       },
       cost: {
@@ -315,8 +339,8 @@ export class ProductServicesPageComponent implements OnInit {
         allowTaxSimulation: true,
         monitorCostChanges: true,
         alertBelowMinimumMargin: true,
-        defaultPricePolicy: 'Varejo padrao',
-        defaultSalesChannel: 'Balcao',
+        defaultPricePolicy: '',
+        defaultSalesChannel: '',
         desiredMargin: 30,
         minimumMargin: 20,
       },

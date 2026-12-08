@@ -1,3 +1,4 @@
+using back.Domain.Pricing.Services;
 namespace back.Application.Pricing.DTOs;
 
 public sealed class PricingWorkspaceResponse
@@ -39,6 +40,7 @@ public sealed class SalesChannelPricingResponse
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public decimal CurrentPrice { get; set; }
+    public IReadOnlyCollection<PricingExpense> Expenses { get; set; } = [];
     public decimal Multiplier { get; set; } = 1m;
     public string Status { get; set; } = string.Empty;
 }

@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using back.Api.Fiscal;
+using back.Infrastructure.Persistence;
 using back.Api.Pricing;
 using back.Api.Catalog;
 using back.Application.Pricing;
@@ -11,11 +14,21 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.TaxCore.TaxCode>()));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.TaxCore.FiscalRegime>()));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.TaxCore.FiscalTreatment>()));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.TaxCore.FiscalDirection>()));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.TaxCore.OperationKind>()));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.Application.Fiscal.CreditStatus>()));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.Application.Fiscal.AuditStatus>()));
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<back.Application.Fiscal.FiscalReferenceKind>()));
 builder.Services.AddScoped<CalculateProductPriceService>();
 builder.Services.AddSingleton<IPricingEngine, PricingEngine>();
 builder.Services.AddScoped<IProductCostService, InMemoryProductCostService>();
-builder.Services.AddScoped<ITaxCalculationService, SimpleTaxCalculationService>();
+builder.Services.AddScoped<ITaxCalculationService, TaxCalculationService>();
+builder.Services.AddScoped<ITaxRuleSource, FiscalRuleSource>();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddHttpClient<back.Application.Fiscal.FiscalAssistant>(client => client.Timeout = TimeSpan.FromSeconds(25));
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("LocalAngular", policy =>
@@ -41,5 +54,6 @@ if (!app.Environment.IsDevelopment())
 app.UseCors("LocalAngular");
 app.MapProductServicesEndpoints();
 app.MapPricingEndpoints();
+app.MapFiscalEndpoints();
 
 app.Run();

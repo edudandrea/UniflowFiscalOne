@@ -1,4 +1,10 @@
+using back.Application.Catalog;
 using back.Application.Catalog.DTOs;
+using back.Application.Fiscal;
+using back.Infrastructure.Persistence;
+using back.TaxCore;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace back.Api.Catalog;
 
@@ -6,115 +12,111 @@ public static class ProductServicesEndpoints
 {
     public static IEndpointRouteBuilder MapProductServicesEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/api/product-services")
-            .WithTags("ProductServices");
-
-        group.MapGet("", GetList)
-            .WithName("GetProductServices");
-
-        group.MapGet("/draft", GetDraft)
-            .WithName("GetProductServiceDraft");
-
-        group.MapPost("", Save)
-            .WithName("SaveProductService");
-
+        var group = endpoints.MapGroup("/api/product-services").WithTags("ProductServices");
+        group.MapGet("", List);
+        group.MapGet("/draft", () => new ProductServiceDraftResponse());
+        group.MapGet("/{id:guid}", Get);
+        group.MapPost("", Save);
         return endpoints;
     }
 
-    private static IResult GetList()
+    private static async Task<IResult> List(UniFlowDbContext db, CancellationToken ct)
     {
-        ProductServiceListItemDto[] items =
-        [
-            new()
+        var items = await db.CatalogItems.AsNoTracking().OrderBy(x => x.InternalCode).ToListAsync(ct);
+        return Results.Ok(items.Select(item =>
+        {
+            var data = item.Read();
+            return new ProductServiceListItemDto
             {
-                Id = Guid.Parse("55555555-5555-5555-5555-555555555555"),
-                InternalCode = "000154",
-                Description = "Oleo Motor Sintetico 5W30",
-                ItemType = "Produto",
-                Category = "Lubrificantes",
-                Ncm = "2710.19.32",
-                CurrentCost = 106m,
-                Status = "Ativo",
-                TaxCoreStatus = "Validado"
-            }
-        ];
-
-        return Results.Ok(items);
+                Id = item.Id, InternalCode = item.InternalCode, Description = data.General.Description,
+                ItemType = data.General.ItemType == "Service" ? "Serviço" : "Produto",
+                Category = data.General.Category, Ncm = data.Fiscal.Ncm, CurrentCost = Total(data.Cost),
+                Status = data.General.Active ? "Ativo" : "Inativo", TaxCoreStatus = data.Fiscal.TaxCoreStatus
+            };
+        }));
     }
 
-    private static IResult GetDraft()
+    private static async Task<IResult> Get(Guid id, UniFlowDbContext db, CancellationToken ct)
     {
+        var row = await db.CatalogItems.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (row is null)
+            return Results.NotFound();
+        var data = row.Read();
+        var costs = await db.CatalogCosts.AsNoTracking().Where(x => x.ItemId == id)
+            .OrderByDescending(x => x.RecordedAt).Take(30).ToListAsync(ct);
         return Results.Ok(new ProductServiceDraftResponse
         {
-            General = new ProductServiceGeneralDto
+            General = data.General, Fiscal = data.Fiscal, Cost = data.Cost, Settings = data.Settings,
+            CostHistory = costs.Select((entry, i) => new CostHistoryDto
             {
-                ItemType = "Product",
-                InternalCode = "000154",
-                Barcode = "7891234567890",
-                Description = "Oleo Motor Sintetico 5W30",
-                Category = "Lubrificantes",
-                Brand = "Shell",
-                Unit = "UN",
-                Active = true
-            },
-            Fiscal = new ProductServiceFiscalDto
-            {
-                Ncm = "2710.19.32",
-                NcmDescription = "Oleos lubrificantes derivados de petroleo.",
-                Origin = "0 - Nacional",
-                Cest = "06.007.00",
-                AnpCode = "620501001",
-                TaxClassification = "Classificacao automatica pelo TaxCore",
-                TaxCoreStatus = "Classificacao fiscal validada"
-            },
-            Cost = new ProductServiceCostDto
-            {
-                CostSource = "Manual",
-                CurrentCost = 100m,
-                FreightCost = 4m,
-                InsuranceCost = 0.50m,
-                OtherCosts = 1.50m
-            },
-            Settings = new ProductServiceSettingsDto
-            {
-                ParticipatesInPricing = true,
-                AllowTaxSimulation = true,
-                MonitorCostChanges = true,
-                AlertBelowMinimumMargin = true,
-                DefaultPricePolicy = "Varejo padrao",
-                DefaultSalesChannel = "Balcao",
-                DesiredMargin = 30m,
-                MinimumMargin = 20m
-            },
-            CostHistory =
-            [
-                new() { Date = new DateOnly(2026, 8, 28), Cost = 106m, Variation = 6.0m },
-                new() { Date = new DateOnly(2026, 7, 15), Cost = 100m, Variation = 2.1m },
-                new() { Date = new DateOnly(2026, 6, 2), Cost = 97.94m }
-            ]
+                Date = DateOnly.FromDateTime(entry.RecordedAt.UtcDateTime), Cost = entry.Total,
+                Variation = i + 1 < costs.Count && costs[i + 1].Total > 0
+                    ? TaxCalculationService.Money((entry.Total / costs[i + 1].Total - 1) * 100) : null
+            }).ToArray()
         });
     }
 
-    private static IResult Save(SaveProductServiceRequest request)
+    private static async Task<IResult> Save(SaveProductServiceRequest request, UniFlowDbContext db, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.General.InternalCode) ||
-            string.IsNullOrWhiteSpace(request.General.Description))
+        var general = request.General;
+        var fiscal = request.Fiscal;
+        var cost = request.Cost;
+        var settings = request.Settings;
+        if (general is null || fiscal is null || cost is null || settings is null ||
+            string.IsNullOrWhiteSpace(general.InternalCode) || general.InternalCode.Length > 60 ||
+            string.IsNullOrWhiteSpace(general.Description) || general.Description.Length > 500 ||
+            general.ItemType is not ("Product" or "Service"))
+            return Results.BadRequest(new { error = "Informe código, descrição e tipo do item." });
+
+        fiscal.Ncm = TaxCalculationService.Digits(fiscal.Ncm);
+        if ((general.ItemType == "Product" || fiscal.Ncm.Length != 0) && !FiscalXml.Code(fiscal.Ncm, 8) ||
+            (!string.IsNullOrWhiteSpace(fiscal.TaxClassification) && !FiscalXml.Code(fiscal.TaxClassification, 6)) ||
+            new[] { cost.CurrentCost, cost.FreightCost, cost.InsuranceCost, cost.OtherCosts }.Any(value => value is < 0 or > 1_000_000_000m) ||
+            settings.MinimumMargin < 0 || settings.DesiredMargin >= 100 || settings.MinimumMargin > settings.DesiredMargin)
+            return Results.BadRequest(new { error = "Verifique o NCM de 8 dígitos, o cClassTrib de 6 dígitos, os custos e as margens." });
+
+        fiscal.TaxCoreStatus = "Formato conferido. Vigência e enquadramento sujeitos à revisão.";
+        CatalogItem row;
+        decimal? previousCost = null;
+        if (general.Id is { } id)
         {
-            return Results.BadRequest(new { error = "Codigo interno e descricao sao obrigatorios." });
+            var existing = await db.CatalogItems.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (existing is null)
+                return Results.NotFound();
+            row = existing;
+            previousCost = Total(row.Read().Cost);
+        }
+        else
+        {
+            row = new CatalogItem { Id = Guid.NewGuid() };
+            db.CatalogItems.Add(row);
         }
 
-        if (string.IsNullOrWhiteSpace(request.Fiscal.Ncm))
-        {
-            return Results.BadRequest(new { error = "NCM e obrigatorio para produtos." });
-        }
+        general.Id = row.Id;
+        general.InternalCode = general.InternalCode.Trim();
+        general.Description = general.Description.Trim();
+        row.InternalCode = general.InternalCode;
+        row.UpdatedAt = DateTimeOffset.UtcNow;
+        row.Write(request);
+        var newCost = Total(cost);
+        if (previousCost != newCost)
+            db.CatalogCosts.Add(new() { Id = Guid.NewGuid(), ItemId = row.Id, RecordedAt = row.UpdatedAt, Total = newCost });
 
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return Results.Conflict(new { error = "O código interno já está cadastrado." });
+        }
         return Results.Ok(new SaveProductServiceResponse
         {
-            Id = request.General.Id ?? Guid.NewGuid(),
-            InternalCode = request.General.InternalCode,
-            Description = request.General.Description,
-            Status = request.General.Active ? "Ativo" : "Inativo",
-            SavedAt = DateTime.UtcNow
+            Id = row.Id, InternalCode = row.InternalCode, Description = general.Description,
+            Status = general.Active ? "Ativo" : "Inativo", SavedAt = row.UpdatedAt.UtcDateTime
         });
     }
+
+    private static decimal Total(ProductServiceCostDto cost) =>
+        cost.CurrentCost + cost.FreightCost + cost.InsuranceCost + cost.OtherCosts;
 }

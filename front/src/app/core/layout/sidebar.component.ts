@@ -1,6 +1,7 @@
+import { FiscalPage } from '../../features/fiscal/fiscal-api.service';
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 
-export type AppModule = 'catalog' | 'pricing';
+export type AppModule = 'catalog' | 'pricing' | FiscalPage;
 
 @Component({
   selector: 'app-sidebar',
@@ -15,19 +16,19 @@ export type AppModule = 'catalog' | 'pricing';
       </div>
 
       <nav class="menu" aria-label="Menu principal">
-        <button type="button" aria-label="Inicio">
+        <button type="button" aria-label="Inicio" [class.active]="activeModule === 'dashboard'" (click)="navigate.emit('dashboard')">
           <span class="menu-icon">IN</span>
           <span>Dashboard</span>
         </button>
-        <button type="button" aria-label="Documentos Fiscais">
+        <button type="button" aria-label="Documentos Fiscais" [class.active]="activeModule === 'documents'" (click)="navigate.emit('documents')">
           <span class="menu-icon">DF</span>
           <span>Documentos Fiscais</span>
         </button>
-        <button type="button" aria-label="Apuracao">
+        <button type="button" aria-label="Apuracao" [class.active]="activeModule === 'simulation'" (click)="navigate.emit('simulation')">
           <span class="menu-icon">AP</span>
-          <span>Apuracao</span>
+          <span>Simulador tributário</span>
         </button>
-        <button type="button" aria-label="Creditos">
+        <button type="button" aria-label="Creditos" [class.active]="activeModule === 'credits'" (click)="navigate.emit('credits')">
           <span class="menu-icon">CR</span>
           <span>Creditos</span>
         </button>
@@ -46,10 +47,10 @@ export type AppModule = 'catalog' | 'pricing';
           </button>
           @if (isExpanded('catalog')) {
           <div id="catalog-submenu" class="submenu">
-            <button type="button" [class.active]="activeModule === 'catalog'" (click)="navigate.emit('catalog')">Produtos</button>
-            <button type="button">Servicos</button>
-            <button type="button">Categorias</button>
-            <button type="button">Historico de Custos</button>
+            <button type="button" [class.active]="activeModule === 'catalog'" (click)="openCatalog.emit('Product')">Produtos</button>
+            <button type="button" (click)="openCatalog.emit('Service')">Serviços</button>
+            <button type="button" (click)="openCatalog.emit('All')">Categorias</button>
+            <button type="button" (click)="openCatalog.emit('All')">Histórico de Custos</button>
           </div>
           }
         </div>
@@ -69,28 +70,28 @@ export type AppModule = 'catalog' | 'pricing';
           @if (isExpanded('pricing')) {
           <div id="pricing-submenu" class="submenu">
             <button type="button" [class.active]="activeModule === 'pricing'" (click)="navigate.emit('pricing')">Produtos</button>
-            <button type="button">Simulacoes</button>
-            <button type="button">Tabelas de Preco</button>
-            <button type="button">Regras e Politicas</button>
-            <button type="button">Canais de Venda</button>
-            <button type="button">Historico</button>
+            <button type="button" (click)="navigate.emit('simulation')">Simulações</button>
+            <button type="button" (click)="navigate.emit('reports')">Tabelas de Preço</button>
+            <button type="button" (click)="navigate.emit('rules')">Regras Tributárias</button>
+            <button type="button" (click)="navigate.emit('settings')">Canais e Políticas</button>
+            <button type="button" (click)="navigate.emit('reports')">Histórico</button>
           </div>
           }
         </div>
 
-        <button type="button" aria-label="Reforma Tributaria">
+        <button type="button" aria-label="Reforma Tributaria" [class.active]="activeModule === 'reform'" (click)="navigate.emit('reform')">
           <span class="menu-icon">RT</span>
           <span>Reforma Tributaria</span>
         </button>
-        <button type="button" aria-label="Auditoria">
+        <button type="button" aria-label="Auditoria" [class.active]="activeModule === 'audit'" (click)="navigate.emit('audit')">
           <span class="menu-icon">AU</span>
           <span>Auditoria</span>
         </button>
-        <button type="button" aria-label="Relatorios">
+        <button type="button" aria-label="Relatorios" [class.active]="activeModule === 'reports'" (click)="navigate.emit('reports')">
           <span class="menu-icon">RE</span>
           <span>Relatorios</span>
         </button>
-        <button type="button" aria-label="Configuracoes">
+        <button type="button" aria-label="Configuracoes" [class.active]="activeModule === 'settings'" (click)="navigate.emit('settings')">
           <span class="menu-icon">CO</span>
           <span>Configuracoes</span>
         </button>
@@ -98,7 +99,7 @@ export type AppModule = 'catalog' | 'pricing';
 
       <div class="assistant-card">
         <span class="spark">AI</span>
-        <strong>Tax AI</strong>
+        <button type="button" class="ghost-button" (click)="navigate.emit('assistant')">Assistente fiscal</button>
         <p>Insights que aumentam sua margem.</p>
       </div>
 
@@ -108,6 +109,7 @@ export type AppModule = 'catalog' | 'pricing';
 })
 export class SidebarComponent {
   @Input() activeModule: AppModule = 'catalog';
+  @Output() openCatalog = new EventEmitter<'Product' | 'Service' | 'All'>();
   @Output() navigate = new EventEmitter<AppModule>();
 
   protected expandedMenus = new Set<AppModule>();

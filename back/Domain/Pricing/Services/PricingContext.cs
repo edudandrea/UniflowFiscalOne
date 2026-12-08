@@ -14,5 +14,6 @@ public sealed class PricingContext
     public decimal MinimumMargin { get; set; }
     public PriceRoundingType RoundingType { get; set; } = PriceRoundingType.TwoDecimals;
     public IReadOnlyCollection<PricingExpense> Expenses { get; set; } = [];
+    public bool FixedTaxBase { get; set; }
     public TaxCalculationResult Taxes { get; set; } = TaxCalculationResult.Empty;
 }

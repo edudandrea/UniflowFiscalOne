@@ -41,13 +41,13 @@ import { ProductServiceFiscal } from '../../models/product-service.models';
       </div>
 
       <label>
-        <span>Classificacao tributaria</span>
-        <input type="text" [(ngModel)]="fiscal.taxClassification" readonly />
+        <span>Classificação tributária (cClassTrib)</span>
+        <input type="text" [(ngModel)]="fiscal.taxClassification" maxlength="6" inputmode="numeric" />
       </label>
 
       <div class="taxcore-status">
         <strong>{{ fiscal.taxCoreStatus }}</strong>
-        <p>O TaxCore encontrou regras tributarias aplicaveis a este produto.</p>
+        <p>Confira a classificação e a vigência nas tabelas fiscais.</p>
         <button type="button" (click)="analyze.emit()">Ver analise</button>
       </div>
     </section>

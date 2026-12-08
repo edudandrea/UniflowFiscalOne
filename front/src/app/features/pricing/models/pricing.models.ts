@@ -1,3 +1,4 @@
+import { Calculation, TaxOperation, TaxParameters } from '../../fiscal/fiscal-api.service';
 export type PriceComponentType =
   | 0
   | 1
@@ -10,7 +11,8 @@ export type PriceComponentType =
   | 8
   | 9
   | 10
-  | 11;
+  | 11
+  | 12;
 
 export type PricingMode = 'margin' | 'sale';
 
@@ -49,6 +51,7 @@ export interface SalesChannelPricing {
   name: string;
   currentPrice: number;
   multiplier: number;
+  expenses: PricingExpense[];
   status: string;
 }
 
@@ -59,7 +62,9 @@ export interface PricingExpense {
   value: number;
 }
 
-export interface CalculatePriceRequest {
+export interface CalculatePriceRequest extends Partial<Omit<TaxOperation, 'parameters' | 'operationValue' | 'direction'>> {
+  taxParameters?: TaxParameters;
+  recoverablePurchaseCredits?: number;
   tenantId: string;
   companyId: string;
   establishmentId: string;
@@ -85,6 +90,7 @@ export interface CalculatePriceRequest {
 
 export interface CalculatePriceResponse {
   formationId: string;
+  taxCalculation?: Calculation;
   status: number;
   effectiveCost: number;
   minimumPrice: number;

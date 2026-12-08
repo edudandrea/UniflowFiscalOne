@@ -1,4 +1,4 @@
-import { Component, EventEmitter, OnInit, Output } from '@angular/core';
+import { ChangeDetectorRef, Component, EventEmitter, Input, OnChanges, Output } from '@angular/core';
 import Swal from 'sweetalert2';
 import { CompositionPanelComponent } from './components/composition-panel/composition-panel.component';
 import { PriceSimulatorComponent } from './components/price-simulator/price-simulator.component';
@@ -26,7 +26,9 @@ import { PricingApiService } from './services/pricing-api.service';
     PriceSimulatorComponent,
   ],
   template: `
-    @if (loading) {
+    @if (!productId) {
+      <section class="panel loading-panel">Selecione o item em Produtos e Serviços para calcular o preço.</section>
+    } @else if (loading) {
       <section class="panel loading-panel">Carregando dados da API...</section>
     } @else if (workspace && result) {
       <app-product-header
@@ -53,6 +55,13 @@ import { PricingApiService } from './services/pricing-api.service';
             (reload)="loadWorkspace(true)"
           />
 
+          @if (result.taxCalculation?.warnings?.length) {
+            <section class="panel">
+              <h2>Premissas tributárias a revisar</h2>
+              <ul>@for (warning of result.taxCalculation?.warnings; track $index) { <li>{{ warning }}</li> }</ul>
+              <button type="button" class="outline-button" (click)="openSimulation.emit()">Abrir simulador tributário</button>
+            </section>
+          }
           <app-composition-panel [groups]="compositionGroups" (edit)="editComponents()" />
 
           <app-price-table
@@ -85,7 +94,7 @@ import { PricingApiService } from './services/pricing-api.service';
     }
   `,
 })
-export class PricingPageComponent implements OnInit {
+export class PricingPageComponent implements OnChanges {
   @Output() companyChange = new EventEmitter<string>();
 
   protected readonly tabs = [
@@ -104,26 +113,33 @@ export class PricingPageComponent implements OnInit {
   protected result: CalculatePriceResponse | null = null;
   protected request: CalculatePriceRequest = {} as CalculatePriceRequest;
 
-  private readonly productId = '55555555-5555-5555-5555-555555555555';
+  @Input() productId = '';
+  @Input() companyId?: string;
+  @Output() openSimulation = new EventEmitter<void>();
+  private requestVersion = 0;
 
-  constructor(private readonly pricingApi: PricingApiService) {}
+  constructor(private readonly pricingApi: PricingApiService, private readonly cdr: ChangeDetectorRef) {}
 
-  ngOnInit(): void {
+  ngOnChanges(): void {
     this.loadWorkspace();
   }
 
   protected loadWorkspace(showSuccess = false): void {
     this.loading = true;
-    this.pricingApi.getWorkspace(this.productId).subscribe({
+    const version = ++this.requestVersion;
+    if (!this.productId) return;
+    this.workspace = null;
+    this.result = null;
+    this.pricingApi.getWorkspace(this.productId, this.companyId).subscribe({
       next: (workspace) => {
+        if (version !== this.requestVersion) return;
         this.workspace = workspace;
         this.request = { ...workspace.calculationRequest };
         this.selectedChannelName = workspace.scenario.selectedChannel;
         this.companyChange.emit(workspace.scenario.company);
         this.simulate(showSuccess ? 'Cenario carregado pela API.' : undefined);
       },
-      error: () => {
-        this.loading = false;
+      error: () => { if (version !== this.requestVersion) return; this.loading = false; this.cdr.markForCheck();
         Swal.fire({
           title: 'API indisponivel',
           text: 'Nao foi possivel carregar os dados de formacao de preco do backend.',
@@ -157,7 +173,8 @@ export class PricingPageComponent implements OnInit {
       ...this.request,
       salesChannelId: channel.id,
       currentPrice: channel.currentPrice,
-      taxableBase: channel.currentPrice,
+      taxableBase: 0,
+      expenses: channel.expenses,
     };
     this.simulate(`${channel.name} selecionado.`);
   }
@@ -170,7 +187,7 @@ export class PricingPageComponent implements OnInit {
     const components = this.result.components;
     const costLines = this.linesFor(components, [0, 1, 2, 3, 7]);
     const expenseLines = this.linesFor(components, [8, 9, 10, 11], true);
-    const taxLines = this.linesFor(components, [4, 5, 6], true);
+    const taxLines = this.linesFor(components, [4, 5, 6, 12]);
 
     return [
       {
@@ -232,42 +249,30 @@ export class PricingPageComponent implements OnInit {
   }
 
   protected get taxShare(): number {
-    return this.share([4, 5, 6]);
+    return this.share([4, 5, 6, 12]);
   }
 
-  protected async applyPrice(): Promise<void> {
-    if (!this.result) {
+  protected applyPrice(): void {
+    if (!this.result || !this.companyId || this.result.status !== 1) {
+      this.openSimulation.emit();
       return;
     }
-
-    await Swal.fire({
-      title: 'Aplicar preco sugerido?',
-      text: `O novo preco sera ${this.formatCurrency(this.result.targetPrice)} para o canal ${this.selectedChannelName}.`,
-      icon: 'question',
-      showCancelButton: true,
-      confirmButtonColor: '#00a98f',
-      cancelButtonColor: '#64748b',
-      confirmButtonText: 'Aplicar preco',
-      cancelButtonText: 'Revisar',
-    }).then((result) => {
-      if (result.isConfirmed) {
-        Swal.fire({
-          title: 'Preco enviado para aprovacao',
-          text: 'A formacao foi calculada pelo backend e aguardara a etapa de aprovacao.',
-          icon: 'success',
-          confirmButtonColor: '#00a98f',
-        });
-      }
+    const { formationId } = this.result;
+    void Swal.fire({
+      title: 'Enviar preço para aprovação', input: 'text', inputLabel: 'Responsável pelo envio',
+      showCancelButton: true, confirmButtonText: 'Enviar',
+      inputValidator: value => value.trim() ? undefined : 'Informe o responsável.',
+    }).then(dialog => {
+      if (!dialog.isConfirmed || !this.companyId) return;
+      this.pricingApi.setStatus(this.companyId, formationId, 2, dialog.value, 'Formação enviada pela tela de preços.').subscribe({
+        next: () => void Swal.fire('Enviado para aprovação', formationId, 'success'),
+        error: () => void Swal.fire('Formação indisponível', 'Confira a situação da formação antes de reenviar.', 'error'),
+      });
     });
   }
 
   protected showActions(): void {
-    Swal.fire({
-      title: 'Acoes do produto',
-      html: 'Voce pode salvar simulacao, enviar para aprovacao ou publicar em canais integrados.',
-      icon: 'info',
-      confirmButtonColor: '#00a98f',
-    });
+    this.openSimulation.emit();
   }
 
   protected editComponents(): void {
@@ -284,9 +289,12 @@ export class PricingPageComponent implements OnInit {
   }
 
   private simulate(successMessage?: string): void {
+    const version = ++this.requestVersion;
     this.pricingApi.simulate(this.request).subscribe({
       next: (result) => {
+        if (version !== this.requestVersion) return;
         this.result = result;
+        this.cdr.markForCheck();
         this.loading = false;
 
         if (successMessage) {
@@ -298,8 +306,7 @@ export class PricingPageComponent implements OnInit {
           });
         }
       },
-      error: () => {
-        this.loading = false;
+      error: () => { if (version !== this.requestVersion) return; this.loading = false; this.cdr.markForCheck();
         Swal.fire({
           title: 'Falha no calculo',
           text: 'O backend nao conseguiu simular a formacao de preco.',

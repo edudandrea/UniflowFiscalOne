@@ -1,9 +1,11 @@
+using back.TaxCore;
 using back.Domain.Pricing.Enums;
 
 namespace back.Application.Pricing.DTOs;
 
 public sealed class CalculatePriceResponse
 {
+    public TaxCalculationResult? TaxCalculation { get; set; }
     public Guid FormationId { get; set; }
     public PriceFormationStatus Status { get; set; }
     public decimal EffectiveCost { get; set; }

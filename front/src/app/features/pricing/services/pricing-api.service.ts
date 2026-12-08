@@ -13,8 +13,22 @@ export class PricingApiService {
 
   constructor(private readonly http: HttpClient) {}
 
-  getWorkspace(productId: string): Observable<PricingWorkspace> {
-    return this.http.get<PricingWorkspace>(`${this.baseUrl}/products/${productId}/workspace`);
+  getWorkspace(productId: string, companyId?: string): Observable<PricingWorkspace> {
+    const options = companyId ? { params: { companyId } } : {};
+    return this.http.get<PricingWorkspace>(this.baseUrl + '/products/' + encodeURIComponent(productId) + '/workspace', options);
+  }
+
+  setStatus(companyId: string, id: string, status: number, reviewer: string, reason: string) {
+    const path = '/companies/' + companyId + '/formations/' + encodeURIComponent(id) + '/status';
+    return this.http.post(this.baseUrl + path, { status, reviewer, reason });
+  }
+
+  createSetting(companyId: string, kind: 'channels' | 'policies', value: unknown) {
+    return this.http.post(this.baseUrl + '/companies/' + companyId + '/' + kind, value);
+  }
+
+  getReport<T>(companyId: string, kind: 'table' | 'history') {
+    return this.http.get<T>(this.baseUrl + '/companies/' + companyId + '/' + kind);
   }
 
   simulate(request: CalculatePriceRequest): Observable<CalculatePriceResponse> {

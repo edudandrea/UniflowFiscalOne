@@ -1,3 +1,7 @@
+using back.Infrastructure.Persistence;
+using back.Domain.Pricing.Entities;
+using Microsoft.EntityFrameworkCore;
+using back.TaxCore;
 using back.Application.Pricing;
 using back.Application.Pricing.DTOs;
 using back.Domain.Pricing.Enums;
@@ -21,77 +25,151 @@ public static class PricingEndpoints
         group.MapGet("/products/{productId:guid}/workspace", GetWorkspace)
             .WithName("GetProductPricingWorkspace");
 
+        group.MapPost("/companies/{companyId:guid}/formations/{id:guid}/status", SetPriceStatus);
+        group.MapPost("/companies/{companyId:guid}/channels", SaveChannel);
+        group.MapPost("/companies/{companyId:guid}/policies", SavePolicy);
+        group.MapGet("/companies/{companyId:guid}/table", async (Guid companyId, UniFlowDbContext db, CancellationToken ct) =>
+        {
+            var approved = await db.PriceFormations.AsNoTracking()
+                .Where(row => row.CompanyId == companyId && row.Status == PriceFormationStatus.Approved)
+                .OrderByDescending(row => row.CalculationDate).ToListAsync(ct);
+            return Results.Ok(approved.DistinctBy(row => new { row.ProductId, row.SalesChannelId }));
+        });
+        group.MapPost("/batch", async (CalculatePriceRequest[] requests, CalculateProductPriceService service, UniFlowDbContext db, CancellationToken ct) =>
+        {
+            if (requests.Length is < 1 or > 100 || requests.Any(item => item is null))
+                return Results.BadRequest(new { error = "Envie de uma a cem formações de preço." });
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            try
+            {
+                var results = new List<CalculatePriceResponse>();
+                foreach (var request in requests)
+                    results.Add(await service.CalculateAsync(request, ct));
+                await transaction.CommitAsync(ct);
+                return Results.Ok(results);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+        group.MapGet("/companies/{companyId:guid}/history", async (Guid companyId, UniFlowDbContext db, CancellationToken ct) =>
+            await db.PriceHistory.AsNoTracking().Where(row => row.CompanyId == companyId)
+                .OrderByDescending(row => row.ApprovedAt).Take(100).ToListAsync(ct));
         return endpoints;
     }
 
-    private static IResult GetWorkspace(Guid productId)
+    private static async Task<IResult> GetWorkspace(Guid productId, Guid? companyId, UniFlowDbContext db, CancellationToken ct)
     {
-        var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
-        var companyId = Guid.Parse("22222222-2222-2222-2222-222222222222");
-        var establishmentId = Guid.Parse("33333333-3333-3333-3333-333333333333");
-
+        var row = await db.CatalogItems.AsNoTracking().SingleOrDefaultAsync(item => item.Id == productId, ct);
+        if (row is null)
+            return Results.NotFound();
+        var item = row.Read();
+        if (!item.Settings.ParticipatesInPricing)
+            return Results.BadRequest(new { error = "O item não está habilitado para formação de preço." });
+        var company = companyId ?? Guid.Empty;
+        var channels = await db.SalesChannels.AsNoTracking().Where(channel => channel.TenantId == company)
+            .OrderBy(channel => channel.Name).ToListAsync(ct);
+        var approved = await db.PriceFormations.AsNoTracking().Where(formation => formation.ProductId == productId &&
+            formation.CompanyId == company && formation.Status == PriceFormationStatus.Approved)
+            .OrderByDescending(formation => formation.CalculationDate).ToListAsync(ct);
+        var selected = channels.FirstOrDefault();
+        var policy = await db.PricePolicies.AsNoTracking().FirstOrDefaultAsync(policy => policy.TenantId == company &&
+            policy.Name == item.Settings.DefaultPricePolicy, ct);
+        var date = DateOnly.FromDateTime(DateTime.UtcNow);
         return Results.Ok(new PricingWorkspaceResponse
         {
-            Product = new ProductPricingResponse
+            Product = new() { Id = productId, Name = item.General.Description, Code = row.InternalCode,
+                Status = item.General.Active ? "Ativo" : "Inativo", Ncm = item.Fiscal.Ncm, Brand = item.General.Brand, Category = item.General.Category },
+            Scenario = new() { Company = company == Guid.Empty ? "Sem empresa" : company.ToString(), Branch = "—",
+                SelectedChannel = selected?.Name ?? "", OperationDate = date },
+            LastUpdate = new() { UpdatedAt = row.UpdatedAt.UtcDateTime, UpdatedBy = "Cadastro" },
+            Channels = channels.Select(channel => new SalesChannelPricingResponse
             {
-                Id = productId,
-                Name = "Oleo Motor 5W30",
-                Code = "000154",
-                Status = "Ativo",
-                Ncm = "27101932",
-                Brand = "Shell",
-                Category = "Lubrificantes"
-            },
-            Scenario = new ScenarioPricingResponse
+                Id = channel.Id, Name = channel.Name, Multiplier = 1,
+                CurrentPrice = approved.FirstOrDefault(price => price.SalesChannelId == channel.Id)?.TargetPrice ?? 0,
+                Expenses = ChannelExpenses(channel),
+                Status = approved.Any(price => price.SalesChannelId == channel.Id) ? "Aprovado" : "Sem preço"
+            }).ToArray(),
+            CalculationRequest = new()
             {
-                Company = "Empresa Alfa Ltda",
-                Branch = "Matriz - Caxias do Sul/RS",
-                SelectedChannel = "Balcao",
-                OperationDate = new DateOnly(2026, 9, 21)
-            },
-            LastUpdate = new LastUpdateResponse
-            {
-                UpdatedAt = new DateTime(2026, 9, 21, 10, 24, 0, DateTimeKind.Utc),
-                UpdatedBy = "Eduardo Almeida"
-            },
-            Channels =
-            [
-                new() { Id = Guid.Parse("44444444-4444-4444-4444-444444444441"), Name = "Balcao", CurrentPrice = 159.90m, Multiplier = 1.00m, Status = "Atualizado" },
-                new() { Id = Guid.Parse("44444444-4444-4444-4444-444444444442"), Name = "E-commerce", CurrentPrice = 169.90m, Multiplier = 1.07m, Status = "Simular" },
-                new() { Id = Guid.Parse("44444444-4444-4444-4444-444444444443"), Name = "Marketplace", CurrentPrice = 189.90m, Multiplier = 1.19m, Status = "Simular" },
-                new() { Id = Guid.Parse("44444444-4444-4444-4444-444444444444"), Name = "Atacado", CurrentPrice = 149.90m, Multiplier = 0.93m, Status = "Simular" }
-            ],
-            CalculationRequest = new CalculatePriceRequest
-            {
-                TenantId = tenantId,
-                CompanyId = companyId,
-                EstablishmentId = establishmentId,
-                ProductId = productId,
-                SalesChannelId = Guid.Parse("44444444-4444-4444-4444-444444444441"),
-                OperationDate = new DateOnly(2026, 9, 21),
-                OriginState = "RS",
-                DestinationState = "RS",
-                DestinationCityCode = 4305108,
-                Ncm = "27101932",
-                ManualAcquisitionCost = 100m,
-                FreightCost = 4m,
-                InsuranceCost = 0.50m,
-                OtherCosts = 1.50m,
-                DesiredMargin = 30m,
-                MinimumMargin = 22m,
-                CurrentPrice = 159.90m,
-                TaxableBase = 159.90m,
-                RoundingType = PriceRoundingType.EndsWithNinety,
-                CostSource = ProductCostSource.Manual,
-                Expenses =
-                [
-                    new PricingExpense { Type = PriceComponentType.Commission, Description = "Comissao vendedor", Percentage = 3.00m },
-                    new PricingExpense { Type = PriceComponentType.FinancialFee, Description = "Taxa cartao", Percentage = 2.49m },
-                    new PricingExpense { Type = PriceComponentType.OtherExpense, Description = "Outras despesas", Percentage = 0.50m }
-                ]
+                TenantId = company, CompanyId = company, ProductId = productId, SalesChannelId = selected?.Id, OperationDate = date,
+                Ncm = item.Fiscal.Ncm, Classification = item.Fiscal.TaxClassification,
+                Kind = item.General.ItemType == "Service" ? OperationKind.Servico : OperationKind.Mercadoria,
+                ManualAcquisitionCost = item.Cost.CurrentCost, FreightCost = item.Cost.FreightCost,
+                InsuranceCost = item.Cost.InsuranceCost, OtherCosts = item.Cost.OtherCosts,
+                DesiredMargin = policy?.DesiredMargin ?? item.Settings.DesiredMargin, MinimumMargin = policy?.MinimumMargin ?? item.Settings.MinimumMargin,
+                RoundingType = policy?.RoundingType ?? PriceRoundingType.TwoDecimals,
+                Expenses = selected is null ? [] : ChannelExpenses(selected),
+                CurrentPrice = approved.FirstOrDefault(price => price.SalesChannelId == selected?.Id)?.TargetPrice ?? 0
             }
         });
     }
+
+    private static PricingExpense[] ChannelExpenses(SalesChannel channel) =>
+    [
+        new() { Type = PriceComponentType.Commission, Description = "Comissão", Percentage = channel.CommissionRate },
+        new() { Type = PriceComponentType.FinancialFee, Description = "Taxa financeira", Percentage = channel.FinancialFeeRate },
+        new() { Type = PriceComponentType.MarketplaceFee, Description = "Taxa de marketplace", Percentage = channel.MarketplaceFeeRate }
+    ];
+
+    private static async Task<IResult> SaveChannel(Guid companyId, SalesChannel input, UniFlowDbContext db, CancellationToken ct)
+    {
+        if (companyId == Guid.Empty || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 120 ||
+            input.CommissionRate < 0 || input.FinancialFeeRate < 0 || input.MarketplaceFeeRate < 0 ||
+            input.CommissionRate + input.FinancialFeeRate + input.MarketplaceFeeRate >= 100)
+            return Results.BadRequest(new { error = "Informe um canal e taxas somadas abaixo de 100%." });
+        var name = input.Name.Trim();
+        if (await db.SalesChannels.AnyAsync(item => item.TenantId == companyId && item.Name == name, ct))
+            return Results.Conflict(new { error = "Já existe um canal com esse nome." });
+        var channel = new SalesChannel { TenantId = companyId, Name = name, CommissionRate = input.CommissionRate,
+            FinancialFeeRate = input.FinancialFeeRate, MarketplaceFeeRate = input.MarketplaceFeeRate };
+        db.SalesChannels.Add(channel);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(channel);
+    }
+
+    private static async Task<IResult> SavePolicy(Guid companyId, PricePolicy input, UniFlowDbContext db, CancellationToken ct)
+    {
+        if (companyId == Guid.Empty || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 120 ||
+            input.MinimumMargin < 0 || input.DesiredMargin >= 100 || input.MinimumMargin > input.DesiredMargin ||
+            input.MaximumDiscount is < 0 or > 100 || !Enum.IsDefined(input.RoundingType))
+            return Results.BadRequest(new { error = "Informe uma política e margens válidas." });
+        var name = input.Name.Trim();
+        if (await db.PricePolicies.AnyAsync(item => item.TenantId == companyId && item.Name == name, ct))
+            return Results.Conflict(new { error = "Já existe uma política com esse nome." });
+        var policy = new PricePolicy { TenantId = companyId, Name = name, DesiredMargin = input.DesiredMargin,
+            MinimumMargin = input.MinimumMargin, MaximumDiscount = input.MaximumDiscount, RoundingType = input.RoundingType };
+        db.PricePolicies.Add(policy);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(policy);
+    }
+
+    private static async Task<IResult> SetPriceStatus(Guid companyId, Guid id, PriceStatusRequest input, UniFlowDbContext db, CancellationToken ct)
+    {
+        if (companyId == Guid.Empty || string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 300 ||
+            string.IsNullOrWhiteSpace(input.Reviewer) || input.Reviewer.Length > 160 ||
+            input.Status is not (PriceFormationStatus.PendingApproval or PriceFormationStatus.Approved))
+            return Results.BadRequest(new { error = "Informe empresa, responsável, justificativa e uma etapa válida." });
+        var expected = input.Status == PriceFormationStatus.PendingApproval ? PriceFormationStatus.Calculated : PriceFormationStatus.PendingApproval;
+        var query = db.PriceFormations.Where(row => row.CompanyId == companyId && row.Id == id && row.Status == expected);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var previous = await query.AsNoTracking().SingleOrDefaultAsync(ct);
+        if (previous is null || await query.ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, input.Status), ct) != 1)
+            return Results.Conflict(new { error = "A formação não está disponível para essa etapa." });
+        db.PriceHistory.Add(new()
+        {
+            Id = Guid.NewGuid(), TenantId = previous.TenantId, CompanyId = companyId, PriceFormationId = id,
+            ProductId = previous.ProductId, SalesChannelId = previous.SalesChannelId,
+            PreviousPrice = previous.CurrentPrice, NewPrice = previous.TargetPrice,
+            NewMargin = previous.CalculatedMargin, Reason = input.Reason, ApprovedBy = input.Reviewer
+        });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return Results.NoContent();
+    }
+
+    public sealed record PriceStatusRequest(PriceFormationStatus Status, string Reviewer, string Reason);
 
     private static async Task<IResult> CalculateAsync(
         CalculatePriceRequest request,
@@ -103,7 +181,7 @@ public static class PricingEndpoints
             var result = await service.CalculateAsync(request, cancellationToken);
             return Results.Ok(result);
         }
-        catch (ArgumentOutOfRangeException exception)
+        catch (ArgumentException exception)
         {
             return Results.BadRequest(new { error = exception.Message });
         }

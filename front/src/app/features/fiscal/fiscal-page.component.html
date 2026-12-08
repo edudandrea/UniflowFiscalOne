@@ -1,0 +1,463 @@
+<section class="catalog-header">
+  <div><div class="breadcrumb">Gestão fiscal</div><h1>{{ names[page] }}</h1></div>
+</section>
+
+@if (busy) { <p role="status">Processando…</p> }
+@if (error) { <p class="feedback error" role="alert">{{ error }}</p> }
+@if (message) { <p class="feedback" role="status">{{ message }}</p> }
+
+@if (page === 'settings') {
+  <section class="panel">
+    <h2>Empresas</h2>
+    <form class="fields" (ngSubmit)="registerCompany()">
+      <label>Nome da empresa <input name="companyName" [(ngModel)]="companyName" required maxlength="180" /></label>
+      <label>CNPJ <input name="companyTaxId" [(ngModel)]="companyTaxId" required maxlength="18" /></label>
+      <button class="primary-button compact" [disabled]="busy">Cadastrar</button>
+    </form>
+  </section>
+}
+
+@if (company; as current) {
+  @switch (page) {
+    @case ('dashboard') {
+      <ng-container *ngTemplateOutlet="overview"></ng-container>
+    }
+    @case ('reports') {
+      <ng-container *ngTemplateOutlet="overview"></ng-container>
+      <section class="panel">
+        <h2>Exportação</h2>
+        <button type="button" class="outline-button" (click)="exportReport()" [disabled]="!summary">Baixar CSV</button>
+      </section>
+      <section class="panel">
+        <h2>Tabela de preços aprovados</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Produto</th><th>Preço (R$)</th><th>Margem (%)</th><th>Data do cálculo</th></tr></thead>
+          <tbody>@for (row of priceTable; track row.id) {
+            <tr><td>{{ row.productId }}</td><td>{{ row.targetPrice | number:'1.2-2':'pt-BR' }}</td>
+              <td>{{ row.calculatedMargin | number:'1.2-2':'pt-BR' }}</td><td>{{ row.calculationDate.slice(0, 10) }}</td></tr>
+          } @empty { <tr><td colspan="4">Nenhum preço aprovado.</td></tr> }</tbody>
+        </table></div>
+      </section>
+      <section class="panel">
+        <h2>Histórico de aprovação</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Formação</th><th>Preço (R$)</th><th>Responsável</th><th>Justificativa</th></tr></thead>
+          <tbody>@for (row of priceHistory; track row.id) {
+            <tr><td>{{ row.priceFormationId }}</td><td>{{ row.newPrice | number:'1.2-2':'pt-BR' }}</td>
+              <td>{{ row.approvedBy }}</td><td>{{ row.reason }}</td></tr>
+          } @empty { <tr><td colspan="4">Nenhuma revisão registrada.</td></tr> }</tbody>
+        </table></div>
+      </section>
+    }
+    @case ('assistant') {
+      <section class="panel">
+        <h2>Pergunte sobre a reforma</h2>
+        @if (assistantEnabled) {
+          <form class="fields" (ngSubmit)="askAssistant()">
+            <label class="wide">Pergunta <input name="question" [(ngModel)]="assistantQuestion" maxlength="1200" required /></label>
+            <button class="primary-button compact" [disabled]="busy || !assistantQuestion.trim()">Consultar</button>
+          </form>
+          <p>A pergunta é processada pela OpenAI. Use questões gerais e preserve os dados dos documentos e das empresas.</p>
+          @if (assistantAnswer; as response) {
+            <p class="feedback">{{ response.answer }}</p>
+            <ul>@for (source of response.sources; track source) {
+              <li><a [href]="source">{{ $first ? 'LC 214/2025' : 'Calendário da Receita Federal' }}</a></li>
+            }</ul>
+          }
+        } @else {
+          <p>O provedor de IA precisa ser configurado para habilitar perguntas.</p>
+        }
+        <h3>Próximas revisões</h3>
+        <p>Consulte o fundamento das alíquotas na Central Tributária e revise as premissas antes de usar uma simulação.</p>
+        @if (summary; as data) {
+          <p>{{ data.pendingAudit }} pendência(s) de auditoria. Confira a evidência em cada documento antes de classificar ou apropriar créditos.</p>
+        }
+        <p>Para créditos de IBS e CBS no regime regular, confira o documento fiscal e os requisitos para extinção do débito da operação.</p>
+        <a href="https://www2.camara.leg.br/legin/fed/leicom/2025/leicomplementar-214-16-janeiro-2025-796905-normaatualizada-pl.html">Consultar a LC 214/2025</a>
+      </section>
+    }
+    @case ('settings') {
+      <section class="panel">
+        <h2>Cadastros e referências fiscais</h2>
+        <form class="fields" (ngSubmit)="saveReference()">
+          <label>Tipo <select name="refKind" [(ngModel)]="reference.kind">
+            @for (kind of refKinds; track kind) { <option [value]="kind">{{ refNames[kind] }}</option> }
+          </select></label>
+          <label>Código ou identificador <input name="refCode" [(ngModel)]="reference.code" maxlength="60" required /></label>
+          <label>Descrição <input name="refDescription" [(ngModel)]="reference.description" maxlength="300" required /></label>
+          <label>Início da vigência <input name="refStart" type="date" [(ngModel)]="reference.startsOn" required /></label>
+          <label>Fim da vigência <input name="refEnd" type="date" [(ngModel)]="reference.endsOn" /></label>
+          <label>Fonte <input name="refSource" [(ngModel)]="reference.authority" maxlength="500" /></label>
+          <button class="primary-button compact" [disabled]="busy">Registrar</button>
+        </form>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Tipo</th><th>Código</th><th>Descrição</th><th>Vigência</th><th>Fonte</th></tr></thead>
+          <tbody>@for (row of references; track row.id) {
+            <tr><td>{{ refNames[row.kind] }}</td><td>{{ row.code }}</td><td>{{ row.description }}</td>
+              <td>{{ row.startsOn }} a {{ row.endsOn || 'em aberto' }}</td><td>{{ row.authority }}</td></tr>
+          } @empty { <tr><td colspan="5">Nenhuma referência registrada.</td></tr> }</tbody>
+        </table></div>
+      </section>
+      <section class="panel">
+        <h2>Canais de venda</h2>
+        <form class="fields" (ngSubmit)="createPricingSetting('channels')">
+          <label>Nome <input name="channel" [(ngModel)]="channelName" required maxlength="120" /></label>
+          <label>Comissão (%) <input name="commission" type="number" min="0" max="100" step="any" [(ngModel)]="channelCommission" required /></label>
+          <button class="primary-button compact" [disabled]="busy">Cadastrar canal</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>Políticas de preço</h2>
+        <form class="fields" (ngSubmit)="createPricingSetting('policies')">
+          <label>Nome <input name="policy" [(ngModel)]="policyName" required maxlength="120" /></label>
+          <label>Margem desejada (%) <input name="margin" type="number" min="0" max="99.99" step="any" [(ngModel)]="targetMargin" required /></label>
+          <button class="primary-button compact" [disabled]="busy">Cadastrar política</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>Integrações</h2>
+        <p>Identificador da empresa <code>{{ current.id }}</code></p>
+        <p>Use o contrato OpenAPI para enviar operações, regras e documentos e consultar os resultados.</p>
+        <a href="http://localhost:5058/openapi/v1.json">Contrato OpenAPI do ambiente de desenvolvimento</a>
+      </section>
+    }
+    @case ('rules') {
+      <section class="panel">
+        <h2>Registrar regra com vigência</h2>
+        <p>Para CBS em 2027 e 2028, informe a alíquota antes da redução de 0,1 ponto percentual. Para ICMS e ISS, informe a alíquota anterior ao fator da transição.</p>
+        <form class="fields" (ngSubmit)="saveRule()">
+          <label>Tributo <select name="code" [(ngModel)]="rule.code">
+            @for (code of taxCodes; track code) { <option [value]="code">{{ taxNames[code] }}</option> }
+          </select></label>
+          <label>Início <input name="startsOn" type="date" [(ngModel)]="rule.startsOn" required /></label>
+          <label>Fim <input name="endsOn" type="date" [(ngModel)]="rule.endsOn" required /></label>
+          <label>Alíquota (%) <input name="rate" type="number" min="0" max="100" step="any" [(ngModel)]="rule.rate" required /></label>
+          <label>Redução (%) <input name="reduction" type="number" min="0" max="100" step="any" [(ngModel)]="rule.reduction" required /></label>
+          <label>UF de destino <input name="dest" [(ngModel)]="rule.destinationState" maxlength="2" /></label>
+          <label>Município IBGE <input name="city" type="number" min="1000000" max="9999999" [(ngModel)]="rule.destinationCityCode" /></label>
+          <label>NCM <input name="ncm" maxlength="8" [(ngModel)]="rule.ncm" /></label>
+          <label>cClassTrib <input name="classification" maxlength="6" [(ngModel)]="rule.classification" /></label>
+          <label>CFOP <input name="cfop" maxlength="4" [(ngModel)]="rule.cfop" /></label>
+          <label class="wide">Fundamento legal <input name="law" [(ngModel)]="rule.legalBasis" required maxlength="500" /></label>
+          <button class="primary-button compact" [disabled]="busy">Registrar regra</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>Regras cadastradas</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Tributo</th><th>Vigência</th><th>Condições</th><th>Alíquota</th><th>Redução</th><th>Fundamento</th></tr></thead>
+          <tbody>@for (row of rules; track row.id) {
+            <tr><td>{{ taxNames[row.code] }}</td><td>{{ row.startsOn }} a {{ row.endsOn }}</td>
+              <td>{{ row.destinationState }} {{ row.destinationCityCode }} {{ row.ncm }} {{ row.classification }} {{ row.cfop }}</td>
+              <td>{{ row.rate }}%</td><td>{{ row.reduction }}%</td><td>{{ row.legalBasis }}</td></tr>
+          } @empty { <tr><td colspan="6">Nenhuma regra cadastrada.</td></tr> }</tbody>
+        </table></div>
+      </section>
+    }
+    @case ('simulation') {
+      <ng-container *ngTemplateOutlet="operationForm"></ng-container>
+      @if (calculation; as result) { <ng-container *ngTemplateOutlet="memory; context: { $implicit: result }"></ng-container> }
+      @for (row of comparisons; track row.state) {
+        <h2>{{ row.state }}</h2>
+        <ng-container *ngTemplateOutlet="memory; context: { $implicit: row.calculation }"></ng-container>
+      }
+      <section class="panel">
+        <h2>Histórico de simulações</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Data da operação</th><th>Operação</th><th>Base (R$)</th><th>A recolher (R$)</th><th>Memória</th></tr></thead>
+          <tbody>@for (row of simulationHistory; track row.id) {
+            <tr><td>{{ row.operationDate }}</td><td>{{ row.direction }}</td><td>{{ row.base | number:'1.2-2':'pt-BR' }}</td>
+            <td>{{ row.payable === null ? 'Pendente' : (row.payable | number:'1.2-2':'pt-BR') }}</td>
+            <td><button class="outline-button" type="button" [disabled]="busy" (click)="showSimulation(row)">Abrir</button></td></tr>
+          } @empty { <tr><td colspan="5">Nenhuma simulação registrada.</td></tr> }</tbody>
+        </table></div>
+      </section>
+    }
+    @case ('reform') {
+      <ng-container *ngTemplateOutlet="operationForm"></ng-container>
+      @if (projection.length) {
+        <section class="panel">
+          <h2>Projeção por exercício</h2>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Ano</th><th>A recolher (R$)</th><th>Variação frente a 2025 (R$)</th><th>Margem (%)</th><th>Preço projetado (R$)</th><th>Pendências</th></tr></thead>
+            <tbody>@for (row of projection; track row.year) {
+              <tr><td>{{ row.year }}</td><td>{{ row.calculation.totalPayable | number:'1.2-2':'pt-BR' }}</td>
+                <td>{{ row.deltaFromBaseline | number:'1.2-2':'pt-BR' }}</td><td>{{ row.marginAtOperationValue | number:'1.2-2':'pt-BR' }}</td>
+                <td>{{ row.suggestedPrice | number:'1.2-2':'pt-BR' }}</td><td>{{ row.calculation.warnings.join(' ') }}</td></tr>
+            }</tbody>
+          </table></div>
+        </section>
+      }
+      @if (calendar; as data) {
+        <section class="panel">
+          <h2>Calendário da reforma</h2>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Ano</th><th>ICMS/ISS remanescente</th><th>Transição do IBS</th><th>Marco</th></tr></thead>
+            <tbody>@for (year of data.years; track year.year) {
+              <tr><td>{{ year.year }}</td><td>{{ year.legacyShare | percent }}</td>
+                <td>{{ year.year < 2029 ? 'Alíquota de transição fixa' : (year.ibsTransitionShare | percent) }}</td><td>{{ year.description }}</td></tr>
+            }</tbody>
+          </table></div>
+          <p><a [href]="data.source">Receita Federal</a> · <a [href]="data.law">Texto atualizado da LC 214/2025</a></p>
+          <h3>Regras a vencer em até 90 dias</h3>
+          <ul>@for (rule of data.expiring; track rule.id) {
+            <li>{{ taxNames[rule.code] }} · {{ rule.endsOn }} · {{ rule.ncm || 'NCM não restrito' }} · {{ rule.legalBasis }}</li>
+          } @empty { <li>Nenhuma regra a vencer no período.</li> }</ul>
+        </section>
+      }
+    }
+    @case ('documents') {
+      <section class="panel">
+        <h2>Importar XML de NF-e e NFC-e</h2>
+        <p>Vincule documentos de entrada e saída ao CNPJ {{ current.taxId }}.</p>
+        <form class="fields" (ngSubmit)="importFiles()">
+          <label>Arquivos XML <input type="file" accept=".xml,text/xml,application/xml" multiple (change)="selectFiles($event)" /></label>
+          <button class="primary-button compact" [disabled]="busy || !selectedFiles.length">Importar arquivos</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>Documentos importados</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Chave</th><th>Emissão</th><th>Operação</th><th>Total (R$)</th><th>Itens</th></tr></thead>
+          <tbody>@for (row of documents; track row.id) {
+            <tr><td>{{ row.accessKey }}</td><td>{{ row.issuedOn }}</td><td>{{ row.direction }}</td><td>{{ row.total | number:'1.2-2':'pt-BR' }}</td>
+              <td><button type="button" class="outline-button" [disabled]="busy" (click)="showDocument(row.id)">Abrir</button></td></tr>
+          } @empty { <tr><td colspan="5">Nenhum documento importado.</td></tr> }</tbody>
+        </table></div>
+      </section>
+    }
+    @case ('audit') {
+      <section class="panel">
+        <h2>Pendências e revisões</h2>
+        <label>Evidência da resolução <input [(ngModel)]="evidence" maxlength="500" /></label>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Item</th><th>Risco</th><th>Ocorrência</th><th>Situação</th><th>Ações</th></tr></thead>
+          <tbody>@for (row of audit; track row.id) {
+            <tr><td>{{ row.item }}</td><td>{{ row.severity }}</td><td>{{ row.message }}</td><td>{{ row.status }} {{ row.resolution }}</td>
+              <td><button type="button" class="outline-button" [disabled]="busy" (click)="showDocument(row.documentId)">Documento</button>
+                @if (row.status === 'Pendente') {
+                  <button type="button" class="outline-button" [disabled]="busy || !evidence.trim()" (click)="resolve(row)">Resolver</button>
+                }</td></tr>
+          } @empty { <tr><td colspan="5">Nenhuma ocorrência registrada.</td></tr> }</tbody>
+        </table></div>
+      </section>
+    }
+    @case ('credits') {
+      <section class="panel">
+        <h2>Projeção de aproveitamento</h2>
+        <p>Projete o saldo apropriado com um débito mensal informado por tributo.</p>
+        <form class="fields" (ngSubmit)="projectCredits()">
+          <label>Tributo <select name="projectionTax" [(ngModel)]="projectionTax">
+            <option value="Cbs">CBS</option><option value="IbsState">IBS estadual</option><option value="IbsCity">IBS municipal</option>
+          </select></label>
+          <label>Débito mensal estimado (R$) <input name="projectionDebit" type="number" min="0" step="any" [(ngModel)]="projectionDebit" required /></label>
+          <label>Meses <input name="projectionMonths" type="number" min="1" max="36" [(ngModel)]="projectionMonths" required /></label>
+          <button class="primary-button compact" [disabled]="busy">Projetar</button>
+        </form>
+        @if (creditProjection.length) {
+          <div class="table-wrap"><table>
+            <thead><tr><th>Mês</th><th>Saldo inicial (R$)</th><th>Uso estimado (R$)</th><th>Saldo final (R$)</th></tr></thead>
+            <tbody>@for (row of creditProjection; track row.month) {
+              <tr><td>{{ row.month }}</td><td>{{ row.startingBalance | number:'1.2-2':'pt-BR' }}</td>
+                <td>{{ row.estimatedUse | number:'1.2-2':'pt-BR' }}</td><td>{{ row.remainingBalance | number:'1.2-2':'pt-BR' }}</td></tr>
+            }</tbody>
+          </table></div>
+        }
+      </section>
+      <section class="panel">
+        <h2>Créditos por documento e tributo</h2>
+        <p>Confira a elegibilidade e registre a evidência fiscal a cada mudança de situação.</p>
+        <label>Evidência <input [(ngModel)]="evidence" maxlength="500" /></label>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Tributo</th><th>Valor (R$)</th><th>Situação</th><th>Ações</th></tr></thead>
+          <tbody>@for (row of credits; track row.id) {
+            <tr><td>{{ taxNames[row.tax] }}</td><td>{{ row.amount | number:'1.2-2':'pt-BR' }}</td><td>{{ statusNames[row.status] }}</td><td>
+              <button type="button" class="outline-button" [disabled]="busy" (click)="showDocument(row.documentId)">Documento</button>
+              <button type="button" class="outline-button" [disabled]="busy" (click)="showCreditHistory(row)">Histórico</button>
+              @if (row.status === 'Pendente') {
+                <button type="button" class="outline-button" [disabled]="busy || !evidence.trim()" (click)="updateCredit(row, 'Elegivel')">Marcar elegível</button>
+              }
+              @if (row.status === 'Pendente' || row.status === 'Elegivel') {
+                <button type="button" class="outline-button" [disabled]="busy || !evidence.trim()" (click)="updateCredit(row, 'Inelegivel')">Marcar inelegível</button>
+              }
+              @if (row.status === 'Elegivel') {
+                <button type="button" class="outline-button" [disabled]="busy || !evidence.trim()" (click)="updateCredit(row, 'Apropriado')">Apropriar</button>
+              }
+              @if (row.status === 'Apropriado') {
+                <button type="button" class="outline-button" [disabled]="busy || !evidence.trim()" (click)="updateCredit(row, 'Utilizado')">Marcar utilizado</button>
+              }
+            </td></tr>
+            @if (historyCreditId === row.id) {
+              <tr><td colspan="4">@for (event of creditHistory; track event.id) {
+                <p>{{ event.recordedAt.slice(0, 10) }} · {{ statusNames[event.status] }} · {{ event.evidence }}</p>
+              } @empty { Nenhuma mudança registrada. }</td></tr>
+            }
+          } @empty { <tr><td colspan="4">Nenhum crédito identificado nos documentos importados.</td></tr> }</tbody>
+        </table></div>
+      </section>
+    }
+  }
+} @else if (page !== 'settings') {
+  <section class="panel"><p>Selecione uma empresa no topo. Cadastre uma em Configurações.</p></section>
+}
+
+@if (document; as detail) {
+  <section class="panel">
+    <h2>Itens do documento</h2>
+    <p>{{ detail.accessKey }}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Item</th><th>Código</th><th>NCM</th><th>CFOP</th><th>CST / cClassTrib</th><th>Base (R$)</th><th>Tributos declarados (R$)</th></tr></thead>
+      <tbody>@for (row of detail.items; track row.number) {
+        <tr><td>{{ row.number }}</td><td>{{ row.code }}</td><td>{{ row.ncm }}</td><td>{{ row.cfop }}</td><td>{{ row.cst }} / {{ row.classification }}</td>
+          <td>{{ row.base | number:'1.2-2':'pt-BR' }}</td><td>@for (tax of row.taxes; track tax.tax) {
+            <div>{{ taxNames[tax.tax] }} {{ tax.amount | number:'1.2-2':'pt-BR' }}</div>
+          }</td></tr>
+      }</tbody>
+    </table></div>
+  </section>
+}
+
+<ng-template #overview>
+  @if (summary; as data) {
+    <section class="panel">
+      <h2>Indicadores fiscais</h2>
+      <p>{{ data.documents }} documento(s) importado(s) · {{ data.pendingAudit }} pendência(s) de auditoria</p>
+      <h3>Carga estimada por exercício</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Ano</th><th>Simulações de venda</th><th>Base (R$)</th><th>A recolher (R$)</th><th>Carga estimada</th></tr></thead>
+        <tbody>@for (row of data.sales; track row.year) {
+          <tr><td>{{ row.year }}</td><td>{{ row.simulations }}</td><td>{{ row.base | number:'1.2-2':'pt-BR' }}</td>
+            <td>{{ row.payable | number:'1.2-2':'pt-BR' }}</td><td>{{ row.payable / row.base | percent:'1.2-2':'pt-BR' }}</td></tr>
+        } @empty { <tr><td colspan="5">Nenhuma simulação de venda com valor a recolher definido.</td></tr> }</tbody>
+      </table></div>
+      <h3>Créditos por situação</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Tributo</th><th>Situação</th><th>Valor (R$)</th></tr></thead>
+        <tbody>@for (row of data.credits; track row.tax + row.status) {
+          <tr><td>{{ taxNames[row.tax] }}</td><td>{{ statusNames[row.status] }}</td><td>{{ row.amount | number:'1.2-2':'pt-BR' }}</td></tr>
+        } @empty { <tr><td colspan="3">Nenhum crédito registrado.</td></tr> }</tbody>
+      </table></div>
+    </section>
+  }
+</ng-template>
+
+<ng-template #memory let-result>
+  <section class="panel">
+    <h2>Memória de cálculo</h2>
+    <p>{{ result.operationDate }} · Total calculado R$ {{ result.totalTaxes | number:'1.2-2':'pt-BR' }} ·
+      A recolher {{ result.totalPayable === null ? 'a confirmar' : ('R$ ' + (result.totalPayable | number:'1.2-2':'pt-BR')) }}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Tributo</th><th>Base (R$)</th><th>Alíquota efetiva</th><th>Calculado (R$)</th><th>A recolher (R$)</th><th>Fundamento</th></tr></thead>
+      <tbody>@for (line of result.lines; track line.code) {
+        <tr><td>{{ taxLabel(line.code) }}</td><td>{{ line.base | number:'1.2-2':'pt-BR' }}</td><td>{{ line.rate }}%</td>
+          <td>{{ line.value | number:'1.2-2':'pt-BR' }}</td><td>{{ line.payable | number:'1.2-2':'pt-BR' }}</td><td>{{ line.source }}</td></tr>
+      }</tbody>
+    </table></div>
+    @if (result.warnings.length) {
+      <ul>@for (warning of result.warnings; track $index) { <li>{{ warning }}</li> }</ul>
+    }
+  </section>
+</ng-template>
+
+<ng-template #operationForm>
+  <section class="panel">
+    <h2>Operação e premissas</h2>
+    <form (ngSubmit)="simulate()">
+      <div class="fields">
+        <label>Data da operação <input name="date" type="date" [(ngModel)]="operation.operationDate" required /></label>
+        <label>Base de IBS/CBS (R$) <input name="base" type="number" step="any" min="0" [(ngModel)]="operation.operationValue" required /></label>
+        <label>Operação <select name="direction" [(ngModel)]="operation.direction"><option>Venda</option><option>Compra</option></select></label>
+        <label>Item <select name="kind" [(ngModel)]="operation.kind"><option value="Mercadoria">Mercadoria</option><option value="Servico">Serviço</option></select></label>
+        <label>Regime <select name="regime" [(ngModel)]="operation.regime">
+          <option value="Regular">Regular</option><option value="SimplesComOpcaoRegular">Simples com opção pelo regime regular</option>
+          <option value="SimplesNoDas">Simples no DAS</option><option value="Mei">MEI</option><option value="Especifico">Específico</option>
+        </select></label>
+        <label>Tratamento <select name="treatment" [(ngModel)]="operation.treatment"><option value="Padrao">Padrão</option><option value="Parametrizado">Parametrizado</option></select></label>
+        <label>UF de origem <input name="origin" [(ngModel)]="operation.originState" maxlength="2" /></label>
+        <label>UF de destino <input name="state" [(ngModel)]="operation.destinationState" maxlength="2" /></label>
+        <label>Município IBGE <input name="city" type="number" [(ngModel)]="operation.destinationCityCode" /></label>
+        <label>NCM <input name="ncm" [(ngModel)]="operation.ncm" maxlength="8" /></label>
+        <label>cClassTrib <input name="classification" [(ngModel)]="operation.classification" maxlength="6" /></label>
+        <label>CFOP <input name="cfop" [(ngModel)]="operation.cfop" maxlength="4" /></label>
+        <label>Obrigações de 2026 cumpridas <select name="accessory" [(ngModel)]="accessory">
+          @for (option of selections; track option.value) { <option [value]="option.value">{{ option.label }}</option> }
+        </select></label>
+        <label>Exceção de IPI da ZFM <select name="zfm" [(ngModel)]="zfm">
+          @for (option of selections; track option.value) { <option [value]="option.value">{{ option.label }}</option> }
+        </select></label>
+        <label>Incidência de IS <select name="selective" [(ngModel)]="selective">
+          @for (option of selections; track option.value) { <option [value]="option.value">{{ option.label }}</option> }
+        </select></label>
+        @if (page === 'simulation') {
+          <label>Comparar UFs de destino <input name="compare" [(ngModel)]="comparisonStates" placeholder="RS, SP, MG" /></label>
+        } @else {
+          <label>Custo efetivo (R$) <input name="cost" type="number" step="any" min="0" [(ngModel)]="effectiveCost" /></label>
+          <label>Margem desejada (%) <input name="margin" type="number" step="any" min="0" max="99.99" [(ngModel)]="targetMargin" /></label>
+        }
+      </div>
+      <p>Use a base fiscal já determinada para a operação. País, local de incidência, exceções e benefícios dependem do enquadramento.</p>
+      <p>As alíquotas de referência a partir de 2027 e as vigências de cada destino podem ser informadas na Central Tributária. Para 2027 e 2028, informe a CBS antes do ajuste de 0,1 ponto percentual.</p>
+      @for (row of parameters; track row; let i = $index) {
+        <div class="fields">
+          <label>Tributo <select [name]="'tax' + i" [(ngModel)]="row.code">
+            @for (code of taxCodes; track code) { <option [value]="code">{{ taxNames[code] }}</option> }
+          </select></label>
+          <label>Alíquota (%) <input [name]="'rate' + i" type="number" min="0" max="100" step="any" [(ngModel)]="row.rate" required /></label>
+          <label>Redução (%) <input [name]="'reduction' + i" type="number" min="0" max="100" step="any" [(ngModel)]="row.reduction" /></label>
+          <label>Base específica (R$) <input [name]="'specificBase' + i" type="number" min="0" step="any" [(ngModel)]="row.base" /></label>
+          <button class="outline-button" type="button" (click)="parameters.splice(i, 1)">Remover</button>
+        </div>
+      }
+      @for (row of annual; track row; let i = $index) {
+        @if (page === 'reform') {
+          <div class="fields">
+            <label>Exercício <select [name]="'year' + i" [(ngModel)]="row.year">
+              @for (year of years; track year) { <option [ngValue]="year">{{ year }}</option> }
+            </select></label>
+            <label>Tributo <select [name]="'annualTax' + i" [(ngModel)]="row.code">
+              @for (code of taxCodes; track code) { <option [value]="code">{{ taxNames[code] }}</option> }
+            </select></label>
+            <label>Alíquota (%) <input [name]="'annualRate' + i" type="number" min="0" max="100" step="any" [(ngModel)]="row.rate" required /></label>
+            <button class="outline-button" type="button" (click)="annual.splice(i, 1)">Remover</button>
+          </div>
+        }
+      }
+      <div class="actions">
+        <button class="outline-button" type="button" (click)="parameters.push({ code: 'Cbs', rate: null, reduction: null, base: null })">Adicionar premissa</button>
+        @if (page === 'reform') {
+          <button class="outline-button" type="button" (click)="annual.push({ year: 2027, code: 'Cbs', rate: null })">Adicionar premissa anual</button>
+        }
+        <button class="primary-button compact" [disabled]="busy">{{ page === 'reform' ? 'Projetar até 2033' : 'Simular operação' }}</button>
+      </div>
+    </form>
+    @if (page === 'simulation') {
+      <details>
+        <summary>Formação de preço e aprovação</summary>
+        <form class="fields" (ngSubmit)="calculatePrice()">
+          <label>Produto ou serviço <select name="product" [(ngModel)]="pricingProductId" required>
+            <option value="">Selecione um item</option>
+            @for (product of pricingProducts; track product.id) {
+              <option [value]="product.id">{{ product.internalCode }} · {{ product.description }}</option>
+            }
+          </select></label>
+          <label>Créditos recuperáveis da compra (R$) <input name="purchaseCredits" type="number" min="0" step="any" [(ngModel)]="recoverablePurchaseCredits" required /></label>
+          <label>Margem desejada (%) <input name="priceMargin" type="number" min="0" max="99.99" step="any" [(ngModel)]="targetMargin" /></label>
+          <button class="primary-button compact" [disabled]="busy">Calcular com as premissas acima</button>
+        </form>
+        @if (calculatedFormationId) {
+          <p>Preço R$ {{ calculatedPrice | number:'1.2-2':'pt-BR' }} · Formação <code>{{ calculatedFormationId }}</code></p>
+          <button type="button" class="outline-button" (click)="formationId = calculatedFormationId">Usar formação</button>
+        }
+        <div class="fields">
+          <label>Identificador da formação <input [(ngModel)]="formationId" /></label>
+          <label>Responsável <input [(ngModel)]="reviewer" maxlength="160" /></label>
+          <label>Justificativa <input [(ngModel)]="evidence" maxlength="300" /></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="outline-button" [disabled]="busy || !formationId || !reviewer || !evidence" (click)="priceStatus(2)">Enviar para aprovação</button>
+          <button type="button" class="outline-button" [disabled]="busy || !formationId || !reviewer || !evidence" (click)="priceStatus(3)">Aprovar</button>
+        </div>
+      </details>
+    }
+  </section>
+</ng-template>

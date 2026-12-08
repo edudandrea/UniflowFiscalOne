@@ -22,6 +22,10 @@ export class ProductServicesApiService {
     return this.http.get<ProductServiceDraft>(`${this.baseUrl}/draft`);
   }
 
+  getProduct(id: string): Observable<ProductServiceDraft> {
+    return this.http.get<ProductServiceDraft>(this.baseUrl + '/' + encodeURIComponent(id));
+  }
+
   save(request: SaveProductServiceRequest): Observable<SaveProductServiceResponse> {
     return this.http.post<SaveProductServiceResponse>(this.baseUrl, request);
   }

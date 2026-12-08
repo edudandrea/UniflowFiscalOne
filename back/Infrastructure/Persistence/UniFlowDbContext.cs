@@ -1,3 +1,6 @@
+using back.Application.Fiscal;
+using back.Application.Catalog;
+using back.TaxCore;
 using back.Domain.Pricing.Entities;
 using back.Models;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +26,17 @@ public sealed class UniFlowDbContext : DbContext
     public DbSet<SalesChannel> SalesChannels => Set<SalesChannel>();
     public DbSet<PriceHistory> PriceHistory => Set<PriceHistory>();
 
+    public DbSet<FiscalReference> FiscalReferences => Set<FiscalReference>();
+    public DbSet<FiscalCompany> FiscalCompanies => Set<FiscalCompany>();
+    public DbSet<TaxRule> TaxRules => Set<TaxRule>();
+    public DbSet<FiscalSimulation> FiscalSimulations => Set<FiscalSimulation>();
+    public DbSet<FiscalDocument> FiscalDocuments => Set<FiscalDocument>();
+    public DbSet<FiscalFinding> FiscalFindings => Set<FiscalFinding>();
+    public DbSet<FiscalCredit> FiscalCredits => Set<FiscalCredit>();
+    public DbSet<FiscalCreditEvent> FiscalCreditEvents => Set<FiscalCreditEvent>();
+    public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
+    public DbSet<CatalogCostEntry> CatalogCosts => Set<CatalogCostEntry>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -30,6 +44,72 @@ public sealed class UniFlowDbContext : DbContext
         modelBuilder.HasDefaultSchema("public");
         ConfigureCatalog(modelBuilder);
         ConfigurePricing(modelBuilder);
+        ConfigureFiscal(modelBuilder);
+    }
+
+    private static void ConfigureFiscal(ModelBuilder model)
+    {
+        model.Entity<FiscalCompany>(entity =>
+        {
+            entity.ToTable("companies", "fiscal");
+            entity.HasKey(row => row.Id).HasName("PK_fiscal_companies");
+            entity.HasIndex(row => row.TaxId).IsUnique();
+        });
+        model.Entity<FiscalReference>(entity =>
+        {
+            entity.ToTable("references", "fiscal");
+            entity.HasIndex(row => new { row.CompanyId, row.Kind, row.Code, row.StartsOn }).IsUnique();
+        });
+        model.Entity<TaxRule>(entity =>
+        {
+            entity.ToTable("tax_rules", "fiscal");
+            entity.HasIndex(row => new { row.CompanyId, row.Code, row.StartsOn, row.EndsOn });
+            entity.Property(row => row.LegalBasis).HasMaxLength(500);
+        });
+        model.Entity<FiscalSimulation>(entity =>
+        {
+            entity.ToTable("simulations", "fiscal");
+            entity.HasIndex(row => new { row.CompanyId, row.RecordedAt });
+            entity.Property(row => row.Input).HasColumnType("jsonb");
+            entity.Property(row => row.Result).HasColumnType("jsonb");
+        });
+        model.Entity<FiscalDocument>(entity =>
+        {
+            entity.ToTable("documents", "fiscal");
+            entity.HasIndex(row => new { row.CompanyId, row.AccessKey }).IsUnique();
+            entity.HasIndex(row => new { row.CompanyId, row.ImportedAt });
+            entity.Property(row => row.Analysis).HasColumnType("jsonb");
+        });
+        model.Entity<FiscalFinding>(entity =>
+        {
+            entity.ToTable("audit_findings", "fiscal");
+            entity.HasIndex(row => new { row.CompanyId, row.Status });
+            entity.HasOne<FiscalDocument>().WithMany().HasForeignKey(row => row.DocumentId);
+        });
+        model.Entity<FiscalCredit>(entity =>
+        {
+            entity.ToTable("credits", "fiscal");
+            entity.HasIndex(row => new { row.CompanyId, row.Status });
+            entity.HasOne<FiscalDocument>().WithMany().HasForeignKey(row => row.DocumentId);
+        });
+        model.Entity<FiscalCreditEvent>(entity =>
+        {
+            entity.ToTable("credit_events", "fiscal");
+            entity.HasIndex(row => new { row.CompanyId, row.CreditId, row.RecordedAt });
+            entity.HasOne<FiscalCredit>().WithMany().HasForeignKey(row => row.CreditId);
+        });
+        model.Entity<CatalogItem>(entity =>
+        {
+            entity.ToTable("workspace_items", "catalog");
+            entity.HasIndex(row => row.InternalCode).IsUnique();
+            entity.Property(row => row.Data).HasColumnType("jsonb");
+        });
+        model.Entity<CatalogCostEntry>(entity =>
+        {
+            entity.ToTable("workspace_costs", "catalog");
+            entity.HasIndex(row => new { row.ItemId, row.RecordedAt });
+            entity.HasOne<CatalogItem>().WithMany().HasForeignKey(row => row.ItemId);
+        });
     }
 
     private static void ConfigureCatalog(ModelBuilder modelBuilder)
@@ -75,7 +155,14 @@ public sealed class UniFlowDbContext : DbContext
             entity.Property(item => item.Nome).HasMaxLength(180);
             entity.Property(item => item.Codigo).HasMaxLength(60);
             entity.Property(item => item.Descricao).HasMaxLength(500);
-            entity.Property(item => item.OrigemMercadoria).HasMaxLength(80);
+            entity.Ignore(item => item.OrigemMercadoria);
+            entity.Ignore(item => item.OrigemMercadoriaId);
+            entity.Ignore(item => item.NCM);
+            entity.Ignore(item => item.Unidade);
+            entity.Ignore(item => item.CEST);
+            entity.Property(item => item.CESTId).IsRequired();
+            entity.Property<string>("LegacyOrigin").HasColumnName("OrigemMercadoria").HasMaxLength(80).IsRequired();
+            entity.Property(item => item.IsAtivo).HasColumnName("Active");
         });
 
         modelBuilder.Entity<Servicos>(entity =>

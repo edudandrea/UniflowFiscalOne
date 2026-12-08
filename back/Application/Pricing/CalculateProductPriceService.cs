@@ -1,3 +1,4 @@
+using back.Infrastructure.Persistence;
 using back.Application.Pricing.Costs;
 using back.Application.Pricing.DTOs;
 using back.Domain.Pricing.Entities;
@@ -12,21 +13,28 @@ public sealed class CalculateProductPriceService
     private readonly IProductCostService _costService;
     private readonly ITaxCalculationService _taxService;
     private readonly IPricingEngine _pricingEngine;
+    private readonly UniFlowDbContext _db;
 
     public CalculateProductPriceService(
         IProductCostService costService,
         ITaxCalculationService taxService,
-        IPricingEngine pricingEngine)
+        IPricingEngine pricingEngine, UniFlowDbContext db)
     {
         _costService = costService;
         _taxService = taxService;
         _pricingEngine = pricingEngine;
+        _db = db;
     }
 
     public async Task<CalculatePriceResponse> CalculateAsync(
         CalculatePriceRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.CurrentPrice is < 0 or > 1_000_000_000_000m || request.TaxableBase is < 0 or > 1_000_000_000_000m ||
+            request.Expenses is null || request.Expenses.Any(item => item is null || item.Value < 0 ||
+                item.Percentage is < 0 or >= 100 || string.IsNullOrWhiteSpace(item.Description) || item.Description.Length > 180))
+            throw new FiscalInputException("Verifique preço de referência, base fiscal e despesas da venda.");
+
         var cost = await _costService.GetCostAsync(
             request.CompanyId,
             request.EstablishmentId,
@@ -50,6 +58,15 @@ public sealed class CalculateProductPriceService
                 DestinationState = request.DestinationState,
                 DestinationCityCode = request.DestinationCityCode,
                 Ncm = request.Ncm,
+                Classification = request.Classification,
+                Cfop = request.Cfop,
+                Kind = request.Kind,
+                Regime = request.Regime,
+                Treatment = request.Treatment,
+                AccessoryObligationsMet = request.AccessoryObligationsMet,
+                IpiZfmException = request.IpiZfmException,
+                SelectiveApplicable = request.SelectiveApplicable,
+                Parameters = request.TaxParameters,
                 OperationValue = taxableBase
             },
             cancellationToken);
@@ -60,19 +77,25 @@ public sealed class CalculateProductPriceService
             FreightCost = request.FreightCost + cost.Freight,
             InsuranceCost = request.InsuranceCost + cost.Insurance,
             OtherCosts = request.OtherCosts + cost.OtherCosts,
-            TaxCredits = taxes.TaxCredits,
+            TaxCredits = request.RecoverablePurchaseCredits,
             DesiredMargin = request.DesiredMargin,
             MinimumMargin = request.MinimumMargin,
             RoundingType = request.RoundingType,
             Expenses = request.Expenses,
+            FixedTaxBase = request.TaxableBase > 0,
             Taxes = taxes
         });
 
         var formation = CreateCalculatedFormation(request, result, cost.AcquisitionCost);
+        if (taxes.TotalPayable is null)
+            formation.Status = PriceFormationStatus.Draft;
+        _db.PriceFormations.Add(formation);
+        await _db.SaveChangesAsync(cancellationToken);
 
         return new CalculatePriceResponse
         {
             FormationId = formation.Id,
+            TaxCalculation = taxes,
             Status = formation.Status,
             EffectiveCost = result.EffectiveCost,
             MinimumPrice = result.MinimumPrice,

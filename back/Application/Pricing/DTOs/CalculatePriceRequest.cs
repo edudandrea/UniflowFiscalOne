@@ -1,3 +1,4 @@
+using back.TaxCore;
 using back.Domain.Pricing.Enums;
 using back.Domain.Pricing.Services;
 
@@ -15,6 +16,16 @@ public sealed class CalculatePriceRequest
     public string DestinationState { get; set; } = string.Empty;
     public int DestinationCityCode { get; set; }
     public string Ncm { get; set; } = string.Empty;
+    public string? Classification { get; set; }
+    public string? Cfop { get; set; }
+    public OperationKind Kind { get; set; }
+    public FiscalRegime Regime { get; set; }
+    public FiscalTreatment? Treatment { get; set; }
+    public bool? AccessoryObligationsMet { get; set; }
+    public bool? IpiZfmException { get; set; }
+    public bool? SelectiveApplicable { get; set; }
+    public Dictionary<TaxCode, TaxParameter> TaxParameters { get; set; } = [];
+    public decimal RecoverablePurchaseCredits { get; set; }
     public decimal? ManualAcquisitionCost { get; set; }
     public decimal FreightCost { get; set; }
     public decimal InsuranceCost { get; set; }
